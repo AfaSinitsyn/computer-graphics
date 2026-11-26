@@ -2,7 +2,7 @@
 
 layout(location=0) in vec3 worldPosition;
 layout(location=1) in vec3 worldNormal;
-layout(location=2) in vec3 vertexColor;
+layout(location=2) in vec2 uv;
 layout(location=0) out vec4 outColor;
 
 layout(set=0,binding=0,std140) uniform SceneUniforms {
@@ -15,10 +15,15 @@ layout(set=0,binding=0,std140) uniform SceneUniforms {
 } scene;
 layout(set=1,binding=0,std140) uniform ModelUniforms {
     mat4 matrix;
-    vec4 albedo;
     vec4 specular;
     vec4 parameters;
 } model;
+
+layout(set=1,binding=1) uniform sampler2D albedoTexture;
+layout(push_constant) uniform DrawParameters {
+    uint animated;
+    float time;
+} draw;
 
 struct PointLight {
     vec4 position;
@@ -51,11 +56,24 @@ vec3 blinnPhong(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo) {
     return radiance*(albedo*diffuse+model.specular.rgb*specular);
 }
 
+vec3 sampleAlbedo() {
+    if (draw.animated==0u)
+        return texture(albedoTexture,uv).rgb;
+
+    // Two different, moving UVs for the same image.
+    float phase=draw.time*1.5;
+    vec2 shift=vec2(sin(phase),cos(phase))*0.065;
+    vec3 first=texture(albedoTexture,uv+shift).rgb;
+    vec3 second=texture(albedoTexture,uv*2.0-shift).rgb;
+    float weight=0.26+0.14*sin(phase);
+    vec3 tint=mix(vec3(0.72,0.88,1.0),vec3(1.0,0.80,0.64),0.5+0.5*cos(phase));
+    return mix(first,second,weight)*tint;
+}
+
 void main() {
     vec3 N=safeNormalize(worldNormal);
     vec3 V=safeNormalize(scene.cameraPosition.xyz-worldPosition);
-    vec3 albedo=model.albedo.rgb;
-    if (model.parameters.y>0.5) albedo*=vertexColor;
+    vec3 albedo=sampleAlbedo();
 
     // Ambient is added once for the whole scene.
     vec3 color=albedo*scene.ambient.rgb*scene.ambient.w;

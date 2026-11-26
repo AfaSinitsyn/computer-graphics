@@ -11,10 +11,10 @@ namespace lab {
 
 struct Vertex {
     float position[3];
-    float color[3];
+    float uv[2];
     float normal[3];
 };
-static_assert(sizeof(Vertex)==36 && std::is_standard_layout_v<Vertex>);
+static_assert(sizeof(Vertex)==32 && std::is_standard_layout_v<Vertex>);
 
 struct Mesh {
     std::array<Vertex,24> vertices{};
@@ -38,8 +38,16 @@ inline Mesh makeParallelepiped(Vec3 dimensions) {
         corners[i]={0.5f*dimensions.x*signs[i][0],
                     0.5f*dimensions.y*signs[i][1],
                     0.5f*dimensions.z*signs[i][2]};
+    // PNG rows start at the top: v=0 is the top edge of the image.
+    constexpr float face_uv[6][4][2]={
+        {{0,1},{0,0},{1,0},{1,1}},
+        {{1,1},{0,1},{0,0},{1,0}},
+        {{1,1},{0,1},{0,0},{1,0}},
+        {{0,1},{0,0},{1,0},{1,1}},
+        {{0,1},{1,1},{1,0},{0,0}},
+        {{0,1},{0,0},{1,0},{1,1}}
+    };
     Mesh result{};
-    const float sizes[3]={dimensions.x,dimensions.y,dimensions.z};
     for (size_t face=0; face<6; ++face) {
         const Vec3 a=corners[faces[face][0]];
         const Vec3 b=corners[faces[face][1]];
@@ -53,8 +61,9 @@ inline Mesh makeParallelepiped(Vec3 dimensions) {
             for (int axis=0; axis<3; ++axis) {
                 vertex.position[axis]=position[axis];
                 vertex.normal[axis]=normal[axis];
-                vertex.color[axis]=0.25f+0.75f*(position[axis]/sizes[axis]+0.5f);
             }
+            vertex.uv[0]=face_uv[face][j][0];
+            vertex.uv[1]=face_uv[face][j][1];
         }
         const uint16_t base=static_cast<uint16_t>(face*4);
         const uint16_t local_indices[6]={0,1,2,0,2,3};
@@ -68,10 +77,8 @@ struct ObjectState {
     float position[3]{};
     float rotation[3]{-15.0f,20.0f,0.0f}; // degrees
     float scale[3]{1.0f,1.0f,1.0f};
-    float tint[3]{0.75f,0.50f,0.25f}; // material albedo
     float specular[3]{0.7f,0.7f,0.7f};
     float shininess=32.0f;
-    bool vertex_colors=false;
     float path_radius=0.75f;
     float path_height=0.30f;
 };
@@ -92,7 +99,7 @@ inline Mat4 modelMatrix(const ObjectState& object, double animation_time) {
 }
 
 struct Camera {
-    float position[3]{0,0,-6};
+    float position[3]{0,0,-7};
     float rotation[3]{}; // degrees; looks along local +Z
     float fov=45.0f;
     float ortho_height=5.0f;
@@ -136,9 +143,8 @@ struct alignas(16) SceneUniforms {
 };
 struct alignas(16) ModelUniforms {
     Mat4 model;
-    float albedo[4];
     float specular[4];
-    float parameters[4]; // shininess, use vertex colors, padding
+    float parameters[4]; // shininess, padding
 };
 struct alignas(16) PointLightGPU {
     float position[4];
@@ -151,7 +157,7 @@ struct alignas(16) SpotLightGPU {
     float cutoffs[4]; // cos(inner), cos(outer), padding
 };
 static_assert(sizeof(SceneUniforms)==144 && offsetof(SceneUniforms,light_counts)==128);
-static_assert(sizeof(ModelUniforms)==112 && offsetof(ModelUniforms,parameters)==96);
+static_assert(sizeof(ModelUniforms)==96 && offsetof(ModelUniforms,parameters)==80);
 static_assert(sizeof(PointLightGPU)==32 && sizeof(SpotLightGPU)==64);
 
 } // namespace lab
