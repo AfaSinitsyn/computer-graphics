@@ -34,6 +34,12 @@
 			"generator": "Visual Studio 17 2022"
 		},
 		{
+			"name": "msvc2026-debug",
+			"inherits": "debug",
+			"generator": "Visual Studio 18 2026",
+			"binaryDir": "build-debug-vs2026"
+		},
+		{
 			"name": "mingw-debug",
 			"inherits": "debug",
 			"generator": "MinGW Makefiles"

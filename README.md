@@ -11,12 +11,34 @@
 
 ## Сборка и запуск на Windows
 
-Запусти PowerShell в корне проекта. Нужны Visual Studio 2022 с компонентами C++,
+Запусти PowerShell в корне проекта. Нужны Visual Studio с компонентами C++,
 CMake, Git и Vulkan SDK. Сборка третьей лабораторной идёт в отдельный каталог.
 
+Для **Visual Studio 2026** требуется **CMake 4.2 или новее**:
+
 ```powershell
+cmake --version
 glslc --version
+cmake --preset msvc2026-debug -A x64 -B build-lab3
+```
+
+Для **Visual Studio 2022** команда настройки:
+
+```powershell
 cmake --preset msvc-debug -A x64 -B build-lab3
+```
+
+Если каталог `build-lab3` ранее настраивался под другую версию Visual Studio,
+выполни настройку один раз с `--fresh`, чтобы сбросить сохранённый выбор генератора.
+Например, при переходе с 2022 на 2026:
+
+```powershell
+cmake --fresh --preset msvc2026-debug -A x64 -B build-lab3
+```
+
+После успешной настройки выполни сборку, затем запуск:
+
+```powershell
 cmake --build build-lab3 --config Debug --parallel
 .\build-lab3\Debug\vulkan-starter-app.exe
 ```
