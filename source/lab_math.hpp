@@ -82,6 +82,22 @@ inline Mat4 rotationZ(float angle) {
     return result;
 }
 
+// Left-handed view: the camera looks along its positive Z axis.
+inline Mat4 lookAt(Vec3 eye, Vec3 target) {
+    const Vec3 forward=normalize(target-eye);
+    const Vec3 up=std::abs(forward.y)>0.98f ? Vec3{0,0,1} : Vec3{0,1,0};
+    const Vec3 right=normalize(cross(up,forward));
+    const Vec3 vertical=cross(forward,right);
+    Mat4 result=identity();
+    result(0,0)=right.x; result(0,1)=right.y; result(0,2)=right.z;
+    result(1,0)=vertical.x; result(1,1)=vertical.y; result(1,2)=vertical.z;
+    result(2,0)=forward.x; result(2,1)=forward.y; result(2,2)=forward.z;
+    result(0,3)=-dot(right,eye);
+    result(1,3)=-dot(vertical,eye);
+    result(2,3)=-dot(forward,eye);
+    return result;
+}
+
 // Positive camera-space Z, as in lecture 1, Vulkan depth range [0,1].
 // The Y sign accounts for
 // a positive-height Vulkan viewport, whose screen Y axis points downward.

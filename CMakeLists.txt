@@ -54,7 +54,7 @@ FetchContent_Declare(
     GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
 )
 
-find_package(Vulkan REQUIRED)
+find_package(Vulkan 1.3 REQUIRED)
 
 set(GLFW_LIBRARY_TYPE STATIC)
 set(GLFW_BUILD_EXAMPLES OFF)
@@ -97,7 +97,7 @@ macro(compile_shader SHADER_FILE)
     set(SHADER_BINARY_PATH "${SHADER_SOURCE}.spv")
     add_custom_command(
         OUTPUT "${SHADER_BINARY_PATH}"
-        COMMAND "${GLSLC_EXECUTABLE}" --target-env=vulkan1.1 "${SHADER_SOURCE}" -o "${SHADER_BINARY_PATH}"
+        COMMAND "${GLSLC_EXECUTABLE}" --target-env=vulkan1.3 "${SHADER_SOURCE}" -o "${SHADER_BINARY_PATH}"
         DEPENDS "${SHADER_SOURCE}"
         COMMENT "Compiling ${SHADER_FILE}"
         VERBATIM
@@ -107,6 +107,7 @@ endmacro()
 
 compile_shader(parallelepiped.vert)
 compile_shader(parallelepiped.frag)
+compile_shader(shadow.vert)
 add_custom_target(shaders DEPENDS ${_SHADER_BINARIES})
 add_dependencies(${PROJECT_NAME} shaders)
 

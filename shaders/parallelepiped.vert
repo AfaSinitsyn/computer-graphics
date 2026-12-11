@@ -6,11 +6,13 @@ layout(location=2) in vec3 inNormal;
 
 layout(set=0,binding=0,std140) uniform SceneUniforms {
     mat4 viewProjection;
+    mat4 shadowProjection;
     vec4 cameraPosition;
     vec4 ambient;
     vec4 lightDirection;
     vec4 lightColor;
     uvec4 lightCounts;
+    vec4 shadowParameters;
 } scene;
 layout(set=1,binding=0,std140) uniform ModelUniforms {
     mat4 matrix;
@@ -21,6 +23,7 @@ layout(set=1,binding=0,std140) uniform ModelUniforms {
 layout(location=0) out vec3 worldPosition;
 layout(location=1) out vec3 worldNormal;
 layout(location=2) out vec2 uv;
+layout(location=3) out vec4 shadowPosition;
 
 void main() {
     vec4 position=model.matrix*vec4(inPosition,1.0);
@@ -28,5 +31,6 @@ void main() {
     // The inverse transpose also works with non-uniform object scaling.
     worldNormal=transpose(inverse(mat3(model.matrix)))*inNormal;
     uv=inUV;
+    shadowPosition=scene.shadowProjection*position;
     gl_Position=scene.viewProjection*position;
 }

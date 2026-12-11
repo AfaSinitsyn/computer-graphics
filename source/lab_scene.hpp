@@ -135,11 +135,16 @@ struct SpotLight {
 // vec4 fields keep C++ and GLSL alignment simple (std140 / std430).
 struct alignas(16) SceneUniforms {
     Mat4 view_projection;
+    Mat4 shadow_projection;
     float camera_position[4];
     float ambient[4]; // rgb and intensity
     float light_direction[4];
     float light_color[4]; // rgb and intensity
     uint32_t light_counts[4]; // point count, spot count, padding
+    float shadow_parameters[4]; // enabled, padding
+};
+struct alignas(16) ShadowUniforms {
+    Mat4 view_projection;
 };
 struct alignas(16) ModelUniforms {
     Mat4 model;
@@ -156,7 +161,8 @@ struct alignas(16) SpotLightGPU {
     float color[4];
     float cutoffs[4]; // cos(inner), cos(outer), padding
 };
-static_assert(sizeof(SceneUniforms)==144 && offsetof(SceneUniforms,light_counts)==128);
+static_assert(sizeof(SceneUniforms)==224 && offsetof(SceneUniforms,light_counts)==192);
+static_assert(sizeof(ShadowUniforms)==64 && offsetof(SceneUniforms,shadow_parameters)==208);
 static_assert(sizeof(ModelUniforms)==96 && offsetof(ModelUniforms,parameters)==80);
 static_assert(sizeof(PointLightGPU)==32 && sizeof(SpotLightGPU)==64);
 

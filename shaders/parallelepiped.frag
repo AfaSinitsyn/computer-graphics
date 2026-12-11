@@ -3,16 +3,20 @@
 layout(location=0) in vec3 worldPosition;
 layout(location=1) in vec3 worldNormal;
 layout(location=2) in vec2 uv;
+layout(location=3) in vec4 shadowPosition;
 layout(location=0) out vec4 outColor;
 
 layout(set=0,binding=0,std140) uniform SceneUniforms {
     mat4 viewProjection;
+    mat4 shadowProjection;
     vec4 cameraPosition;
     vec4 ambient;
     vec4 lightDirection;
     vec4 lightColor;
     uvec4 lightCounts;
+    vec4 shadowParameters;
 } scene;
+layout(set=0,binding=3) uniform sampler2DShadow shadowTexture;
 layout(set=1,binding=0,std140) uniform ModelUniforms {
     mat4 matrix;
     vec4 specular;
@@ -140,6 +144,16 @@ vec3 sampleAlbedo() {
     return clamp(color,0.0,1.0);
 }
 
+float sunlightVisibility() {
+    if (scene.shadowParameters.x<0.5) return 1.0;
+    vec3 p=shadowPosition.xyz/shadowPosition.w;
+    vec2 shadowUV=p.xy*0.5+0.5;
+    if (p.z<=0.0 || p.z>=1.0 ||
+        any(lessThan(shadowUV,vec2(0.0))) || any(greaterThan(shadowUV,vec2(1.0))))
+        return 1.0;
+    return texture(shadowTexture,vec3(shadowUV,p.z));
+}
+
 void main() {
     vec3 N=safeNormalize(worldNormal);
     vec3 V=safeNormalize(scene.cameraPosition.xyz-worldPosition);
@@ -148,7 +162,8 @@ void main() {
     // Ambient is added once for the whole scene.
     vec3 color=albedo*scene.ambient.rgb*scene.ambient.w;
     vec3 L=-safeNormalize(scene.lightDirection.xyz);
-    color+=blinnPhong(N,V,L,scene.lightColor.rgb*scene.lightColor.w,albedo);
+    vec3 sunlight=scene.lightColor.rgb*scene.lightColor.w*sunlightVisibility();
+    color+=blinnPhong(N,V,L,sunlight,albedo);
 
     for (uint i=0; i<scene.lightCounts.x; ++i) {
         vec3 toLight=points.lights[i].position.xyz-worldPosition;
