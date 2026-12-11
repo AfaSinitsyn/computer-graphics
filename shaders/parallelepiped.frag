@@ -21,7 +21,7 @@ layout(set=1,binding=0,std140) uniform ModelUniforms {
 
 layout(set=1,binding=1) uniform sampler2D albedoTexture;
 layout(push_constant) uniform DrawParameters {
-    uint animated;
+    uint effect; // 0: ordinary; 1..6: animated texture modes
     float time;
 } draw;
 
@@ -56,18 +56,88 @@ vec3 blinnPhong(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 albedo) {
     return radiance*(albedo*diffuse+model.specular.rgb*specular);
 }
 
+float noise(float seed) {
+    return fract(sin(seed*127.1)*43758.5453);
+}
+
+mat2 rotateUV(float angle) {
+    float c=cos(angle),s=sin(angle);
+    return mat2(c,s,-s,c);
+}
+
+vec3 samplePair(vec2 firstUV,vec2 secondUV,float time) {
+    vec3 first=texture(albedoTexture,firstUV).rgb;
+    vec3 second=texture(albedoTexture,secondUV).rgb;
+    float weight=0.15+0.12*sin(time*1.3);
+    return mix(first,second,weight);
+}
+
+vec3 discoTint(float time) {
+    return vec3(0.70)+0.30*cos(vec3(0.0,2.1,4.2)+time);
+}
+
 vec3 sampleAlbedo() {
-    if (draw.animated==0u)
+    if (draw.effect==0u)
         return texture(albedoTexture,uv).rgb;
 
-    // Two different, moving UVs for the same image.
-    float phase=draw.time*1.5;
-    vec2 shift=vec2(sin(phase),cos(phase))*0.065;
-    vec3 first=texture(albedoTexture,uv+shift).rgb;
-    vec3 second=texture(albedoTexture,uv*2.0-shift).rgb;
-    float weight=0.26+0.14*sin(phase);
-    vec3 tint=mix(vec3(0.72,0.88,1.0),vec3(1.0,0.80,0.64),0.5+0.5*cos(phase));
-    return mix(first,second,weight)*tint;
+    float t=draw.time;
+    vec2 center=uv-0.5;
+    float beat=floor(t*10.0);
+    vec2 shake=(vec2(noise(beat),noise(beat+19.0))-0.5)*0.09;
+    vec3 color;
+
+    if (draw.effect==1u) {
+        // Jittering image with red/blue channels displaced in opposite directions.
+        vec2 p=uv+shake+vec2(0.018*sin(uv.y*42.0+t*9.0),0.0);
+        vec2 split=vec2(0.018+0.010*sin(t*3.0),0.0);
+        color=vec3(texture(albedoTexture,p+split).r,
+                   texture(albedoTexture,p).g,
+                   texture(albedoTexture,p-split).b);
+        color*=discoTint(t*0.7);
+    } else if (draw.effect==2u) {
+        // Deliberately coarse pixels and color levels; this does not edit the PNG.
+        float grid=12.0+floor(6.0*(0.5+0.5*sin(t*1.8)));
+        vec2 p=(floor((uv+shake)*grid)+0.5)/grid;
+        color=samplePair(p,p+vec2(1.0/grid,0.0),t);
+        color=floor(clamp(color,0.0,1.0)*7.0+0.5)/7.0;
+        float gray=dot(color,vec3(0.2126,0.7152,0.0722));
+        color=mix(vec3(gray),color,1.8)*discoTint(t);
+    } else if (draw.effect==3u) {
+        // The center and the border rotate through different angles.
+        float angle=t*0.7+length(center)*7.0*sin(t*0.8);
+        vec2 p=rotateUV(angle)*center+0.5;
+        vec2 q=rotateUV(-angle*0.5)*(center*1.7)+0.5;
+        color=samplePair(p,q,t)*discoTint(t*0.5);
+    } else if (draw.effect==4u) {
+        // Fold the polar angle into six mirrored sectors.
+        float angle=atan(center.y,center.x)+t*0.35;
+        float sector=6.2831853/6.0;
+        angle=abs(mod(angle,sector)-sector*0.5);
+        vec2 p=length(center)*vec2(cos(angle),sin(angle))*1.6+0.5;
+        vec2 drift=vec2(0.12*sin(t*0.5),0.10*cos(t*0.4));
+        color=samplePair(p+drift,p.yx-drift,t)*discoTint(t*0.6);
+    } else if (draw.effect==5u) {
+        // Moving copies and continuously changing colored stripes.
+        vec2 p=center*(1.0+0.18*sin(t))+0.5+vec2(t*0.06,0.0);
+        vec2 q=uv*2.0-vec2(t*0.04,t*0.03);
+        float stripe=0.5+0.5*sin(uv.y*17.0-t*2.0);
+        color=samplePair(p,q,t)*discoTint(t+stripe*2.5);
+    } else {
+        // Combine the coarse image, twisting UVs, jitter and channel separation.
+        vec2 p=rotateUV(0.8*sin(t)+length(center)*4.0*sin(t*0.6))*center;
+        p=p*(1.0+0.18*sin(t*2.0))+0.5+shake;
+        float grid=18.0+floor(12.0*(0.5+0.5*sin(t*1.1)));
+        p=(floor(p*grid)+0.5)/grid;
+        vec2 split=vec2(0.035*sin(t*2.7),0.012*cos(t*2.1));
+        vec3 first=vec3(texture(albedoTexture,p+split).r,
+                        texture(albedoTexture,p).g,
+                        texture(albedoTexture,p-split).b);
+        vec3 second=texture(albedoTexture,uv*2.0-shake*2.0+vec2(t*0.03,0.0)).rgb;
+        color=mix(first,second,0.15+0.12*sin(t*1.3));
+        color=floor(clamp(color,0.0,1.0)*11.0+0.5)/11.0;
+        color*=discoTint(t*0.9);
+    }
+    return clamp(color,0.0,1.0);
 }
 
 void main() {

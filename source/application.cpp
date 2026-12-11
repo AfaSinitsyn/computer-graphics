@@ -26,13 +26,12 @@ struct TextureChoice {
 };
 
 constexpr TextureChoice choices[]={
-    {"Fir trees","textures/fir-trees.png"},
-    {"Snowflakes","textures/snowflakes.png"},
-    {"Ornaments","textures/ornaments.png"},
+    {"Кот","textures/cat.png"},
+    {"Пёс","textures/dog.png"},
 };
 
 struct PushConstants {
-    uint32_t animated;
+    uint32_t effect;
     float time;
 };
 static_assert(sizeof(PushConstants)==8 && offsetof(PushConstants,time)==4);
@@ -51,6 +50,8 @@ struct Settings {
     int selected_model=0;
     bool animate_texture=true;
     float texture_time=0.0f;
+    int texture_effect=6;
+    float texture_speed=1.0f;
     lab::DirectionalLight directional;
     std::vector<lab::PointLight> points;
     std::vector<lab::SpotLight> spots;
@@ -411,8 +412,11 @@ void showControls() {
                 }
                 ImGui::PopID();
             }
-            ImGui::Checkbox("Animate right texture",&settings.animate_texture);
-            ImGui::TextUnformatted("Left box: one sample. Right box: two when enabled.");
+            ImGui::Checkbox("Анимация справа",&settings.animate_texture);
+            ImGui::Combo("Эффект справа",&settings.texture_effect,
+                         "Обычная\0Тряска\0Шакал\0Вихрь\0Калейдоскоп\0Дискотека\0Хаос\0");
+            ImGui::SliderFloat("Скорость",&settings.texture_speed,0.1f,3.0f,
+                               "%.1fx",ImGuiSliderFlags_AlwaysClamp);
         }
         if (ImGui::CollapsingHeader("Camera",ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::PushID("camera");
@@ -520,15 +524,32 @@ void updateUniforms() {
 
 } // namespace
 
+namespace {
+void loadInterfaceFont() {
+#ifdef _WIN32
+    const char* path="C:/Windows/Fonts/segoeui.ttf";
+#else
+    const char* path="/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+#endif
+    std::ifstream file(path,std::ios::binary);
+    if (file) {
+        auto& io=ImGui::GetIO();
+        if (ImFont* font=io.Fonts->AddFontFromFileTTF(path,13.0f))
+            io.FontDefault=font;
+    }
+}
+} // namespace
+
 bool initialize() {
     settings=Settings{};
     settings.models[0].object.position[0]=-1.30f;
     settings.models[1].object.position[0]=1.30f;
     settings.models[0].object.rotation[1]=14.0f;
     settings.models[1].object.rotation[1]=-19.0f;
-    settings.models[1].texture=2;
+    settings.models[1].texture=1;
     previous_time=-1.0;
     try {
+        loadInterfaceFont();
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(graphics::internal::context.physical_device,&properties);
         max_storage_range=properties.limits.maxStorageBufferRange;
@@ -578,7 +599,7 @@ void update(double time) {
     const double delta=previous_time<0 ? 0.0 : std::clamp(time-previous_time,0.0,0.1);
     previous_time=time;
     showControls();
-    if (settings.animate_texture) settings.texture_time+=static_cast<float>(delta);
+    if (settings.animate_texture) settings.texture_time+=static_cast<float>(delta)*settings.texture_speed;
     for (auto& model:settings.models)
         if (model.playing) model.animation_time+=delta*model.animation_speed;
     updateUniforms();
@@ -624,7 +645,10 @@ void render(const graphics::internal::FrameData& fd) {
         const auto dynamic_offset=static_cast<uint32_t>(i*model_stride);
         vkCmdBindDescriptorSets(fd.command_buffer,VK_PIPELINE_BIND_POINT_GRAPHICS,
                                 pipeline_layout,1,1,&set,1,&dynamic_offset);
-        const PushConstants push{i==1 && settings.animate_texture ? 1u : 0u,settings.texture_time};
+        const PushConstants push{
+            i==1 && settings.animate_texture ? static_cast<uint32_t>(settings.texture_effect) : 0u,
+            settings.texture_time
+        };
         vkCmdPushConstants(fd.command_buffer,pipeline_layout,VK_SHADER_STAGE_FRAGMENT_BIT,
                            0,sizeof(push),&push);
         vkCmdDrawIndexed(fd.command_buffer,36,1,0,0,0);
