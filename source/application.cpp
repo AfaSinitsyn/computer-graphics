@@ -82,7 +82,7 @@ VkPipelineLayout pipeline_layout=VK_NULL_HANDLE;
 VkPipeline pipeline=VK_NULL_HANDLE;
 VkShaderModule vertex_shader=VK_NULL_HANDLE;
 VkShaderModule fragment_shader=VK_NULL_HANDLE;
-constexpr uint32_t shadow_map_size=2048;
+constexpr uint32_t shadow_map_size=4096;
 Texture shadow_map;
 VkFormat shadow_format=VK_FORMAT_UNDEFINED;
 VkSampler shadow_sampler=VK_NULL_HANDLE;
@@ -443,7 +443,8 @@ void createShadowPipeline() {
     VkPipelineRasterizationStateCreateInfo raster{};
     raster.sType=VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
     raster.polygonMode=VK_POLYGON_MODE_FILL;
-    raster.cullMode=VK_CULL_MODE_BACK_BIT;
+    // All three meshes are closed boxes, including the thin floor.
+    raster.cullMode=VK_CULL_MODE_FRONT_BIT;
     raster.frontFace=VK_FRONT_FACE_CLOCKWISE;
     raster.depthBiasEnable=VK_TRUE;
     raster.lineWidth=1.0f;
@@ -709,7 +710,9 @@ void updateUniforms() {
     scene_data.ambient[3]=settings.ambient_intensity;
     const auto& directional=settings.directional;
     const lab::Vec3 dir=lab::normalize({directional.direction[0],directional.direction[1],directional.direction[2]});
-    const lab::Vec3 target{0,0,0};
+    // As in lecture 8: the light's orthographic region follows the camera.
+    const lab::Vec3 target{settings.camera.position[0],settings.camera.position[1],
+                           settings.camera.position[2]};
     const lab::Vec3 eye=target-dir*15.0f;
     scene_data.shadow_projection=lab::orthographic(settings.shadow_area,1.0f,0.1f,40.0f)*
                                   lab::lookAt(eye,target);
