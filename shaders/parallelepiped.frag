@@ -156,9 +156,13 @@ float sunlightVisibility() {
 }
 
 void main() {
+    vec3 albedo=sampleAlbedo()*model.baseColor.rgb;
+    if (model.parameters.y>0.5) {
+        outColor=vec4(albedo,1.0); // Sky texture is not affected by scene lighting.
+        return;
+    }
     vec3 N=safeNormalize(worldNormal);
     vec3 V=safeNormalize(scene.cameraPosition.xyz-worldPosition);
-    vec3 albedo=sampleAlbedo()*model.baseColor.rgb;
 
     // Ambient is added once for the whole scene.
     vec3 color=albedo*scene.ambient.rgb*scene.ambient.w;

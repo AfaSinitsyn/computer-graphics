@@ -118,10 +118,10 @@ inline Mat4 modelMatrix(const ObjectState& object) {
 }
 
 struct Camera {
-    float position[3]{0,4.2f,-11};
-    float rotation[3]{13.0f,0,0}; // degrees; looks along local +Z
+    float position[3]{0,6.2f,-12};
+    float rotation[3]{21.5f,0,0}; // degrees; looks along local +Z
     float fov=50.0f;
-    float ortho_height=8.0f;
+    float ortho_height=10.0f;
 };
 
 inline Mat4 viewMatrix(const Camera& camera) {
@@ -168,7 +168,7 @@ struct alignas(16) ShadowUniforms {
 struct alignas(16) ModelUniforms {
     Mat4 model;
     float specular[4];
-    float parameters[4]; // shininess, padding
+    float parameters[4]; // shininess, unlit sky, UV scale, padding
     float base_color[4];
 };
 struct alignas(16) PointLightGPU {

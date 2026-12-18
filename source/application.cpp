@@ -32,9 +32,13 @@ constexpr TextureChoice choices[]={
     {"Красный подарок","textures/gift_red.png"},
     {"Синий подарок","textures/gift_blue.png"},
     {"Белая","textures/white.png"},
+    {"Кот с гирляндой","textures/cat2.png"},
+    {"Кот в шапке","textures/cat3.png"},
+    {"Небо","textures/sky.png"},
 };
 
-enum MeshKind { Box, Pyramid };
+constexpr uint32_t character_count=4;
+enum MeshKind { Box, Pyramid, Sky };
 
 struct Geometry {
     Buffer vertices, indices;
@@ -54,6 +58,7 @@ struct Model {
     MeshKind mesh=Box;
     bool orbit=false;
     float phase=0.0f;
+    float uv_scale=1.0f;
 };
 
 struct Settings {
@@ -63,7 +68,9 @@ struct Settings {
     bool playing=false;
     double orbit_time=0.0;
     float orbit_speed=0.6f;
-    float orbit_radius=3.3f;
+    float orbit_radius=4.0f;
+    bool jumping=true;
+    float jump_height=0.35f;
     bool animate_texture=false;
     float texture_time=0.0f;
     int texture_effect=6;
@@ -82,7 +89,7 @@ struct Settings {
 
 Settings settings;
 double previous_time=-1.0;
-Geometry geometries[2];
+Geometry geometries[3];
 Buffer scene_buffer, model_buffer, point_buffer, spot_buffer;
 Texture textures[std::size(choices)]{};
 VkSampler sampler=VK_NULL_HANDLE;
@@ -130,7 +137,13 @@ VkShaderModule loadShader(const char* path) {
 
 void createAssets() {
     Upload upload;
-    const lab::Mesh meshes[]={lab::makeParallelepiped({1,1,1}),lab::makePyramid()};
+    lab::Mesh meshes[]={lab::makeParallelepiped({1,1,1}),lab::makePyramid(),
+                         lab::makeParallelepiped({1,1,1})};
+    // The camera is inside the sky cube: its triangles face inward.
+    for (size_t i=0; i<meshes[Sky].indices.size(); i+=3)
+        std::swap(meshes[Sky].indices[i+1],meshes[Sky].indices[i+2]);
+    for (auto& vertex:meshes[Sky].vertices)
+        for (auto& component:vertex.normal) component=-component;
     for (size_t i=0; i<std::size(meshes); ++i) {
         const auto& mesh=meshes[i];
         auto& geometry=geometries[i];
@@ -558,6 +571,7 @@ void renderShadowMap(VkCommandBuffer cmd) {
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,shadow_pipeline);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_layout,0,1,&shadow_set,0,nullptr);
     for (uint32_t i=0; i<settings.models.size(); ++i) {
+        if (settings.models[i].mesh==Sky) continue; // The sky does not cast shadows.
         const auto dynamic_offset=static_cast<uint32_t>(i*model_stride);
         const auto set=material_sets[settings.models[i].texture];
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_layout,1,1,&set,1,&dynamic_offset);
@@ -656,11 +670,13 @@ void showControls() {
                 settings.playing=false;
             }
             ImGui::SliderFloat("Скорость круга",&settings.orbit_speed,0.1f,2.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Радиус круга",&settings.orbit_radius,2.8f,4.5f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TextWrapped("Кот и пёс движутся вместе вокруг ёлки.");
+            ImGui::SliderFloat("Радиус круга",&settings.orbit_radius,3.2f,5.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Подпрыгивать",&settings.jumping);
+            ImGui::SliderFloat("Высота прыжка",&settings.jump_height,0.0f,0.7f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextWrapped("Четыре фигуры вокруг ёлки. Прыжки по очереди.");
         }
         if (ImGui::CollapsingHeader("Textures")) {
-            for (size_t i=0; i<2; ++i) {
+            for (size_t i=0; i<character_count; ++i) {
                 ImGui::PushID(static_cast<int>(i));
                 auto& model=settings.models[i];
                 if (ImGui::BeginCombo(model.name,choices[model.texture].name)) {
@@ -777,12 +793,23 @@ void updateUniforms() {
         if (model.orbit) {
             const float t=static_cast<float>(settings.orbit_time);
             const float angle=t+model.phase;
-            const lab::Vec3 position{settings.orbit_radius*std::sin(angle),0,
+            // One short hop per cycle, with a different delay for each figure.
+            const float jump_time=std::fmod(t-static_cast<float>(i)*0.9f+5.0f,5.0f);
+            const float jump=settings.jumping && jump_time<0.65f
+                ? settings.jump_height*std::sin(lab::pi*jump_time/0.65f) : 0.0f;
+            const lab::Vec3 position{settings.orbit_radius*std::sin(angle),jump,
                                      -settings.orbit_radius*std::cos(angle)};
             model_data.model=lab::translation(position)*lab::rotationY(-t)*model_data.model;
         }
+        if (model.mesh==Sky) {
+            // Follow the camera so the surrounding sky always stays in the distance.
+            model_data.model=lab::translation({settings.camera.position[0],
+                settings.camera.position[1],settings.camera.position[2]})*lab::scaling({80,80,80});
+        }
         copy3(object.specular,model_data.specular);
         model_data.parameters[0]=object.shininess;
+        model_data.parameters[1]=model.mesh==Sky ? 1.0f : 0.0f;
+        model_data.parameters[2]=model.uv_scale;
         copy3(object.color,model_data.base_color);
         model_data.base_color[3]=1.0f;
         writeBuffer(model_buffer,&model_data,sizeof(model_data),i*model_stride);
@@ -853,12 +880,16 @@ void addModel(const char* name, MeshKind mesh, int texture, lab::Vec3 position,
 void createScene() {
     addModel("Кот",Box,0,{0,0.65f,0},{1.3f,1.3f,1.0f});
     addModel("Пёс",Box,1,{0,0.6f,0},{1.3f,1.2f,1.0f});
-    for (int i=0; i<2; ++i) {
+    addModel("Кот с гирляндой",Box,6,{0,0.625f,0},{1.3f,1.25f,1.0f});
+    addModel("Кот в шапке",Box,7,{0,0.725f,0},{1.2f,1.45f,1.0f});
+    for (uint32_t i=0; i<character_count; ++i) {
         settings.models[i].orbit=true;
-        settings.models[i].phase=i==0 ? 0.39f : 0.91f;
-        settings.models[i].object.rotation[1]=i==0 ? 12.0f : -12.0f;
+        settings.models[i].phase=(static_cast<float>(i)*0.5f-0.25f)*lab::pi;
+        settings.models[i].object.rotation[1]=i%2==0 ? 12.0f : -12.0f;
     }
     addModel("Снежный пол",Box,2,{0,-0.05f,0},{30,0.1f,30});
+    settings.models.back().uv_scale=10.0f;
+    addModel("Небо",Sky,8,{0,0,0},{80,80,80});
 
     addModel("Ствол",Box,5,{0,0.5f,0},{0.45f,1,0.45f},{0.40f,0.19f,0.07f});
     addModel("Ёлка: низ",Pyramid,5,{0,1.85f,0},{3.4f,2.4f,3.4f},{0.08f,0.42f,0.19f});

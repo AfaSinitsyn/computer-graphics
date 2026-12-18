@@ -31,7 +31,7 @@ void main() {
     worldPosition=position.xyz;
     // The inverse transpose also works with non-uniform object scaling.
     worldNormal=transpose(inverse(mat3(model.matrix)))*inNormal;
-    uv=inUV;
+    uv=inUV*model.parameters.z;
     shadowPosition=scene.shadowProjection*position;
     gl_Position=scene.viewProjection*position;
 }
