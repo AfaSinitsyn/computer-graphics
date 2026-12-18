@@ -70,7 +70,9 @@ struct Settings {
     float orbit_speed=0.6f;
     float orbit_radius=4.0f;
     bool jumping=true;
-    float jump_height=0.35f;
+    double jump_time=0.0; // elapsed jump cycles
+    float jump_frequency=1.4f;
+    float jump_height=0.9f;
     bool animate_texture=false;
     float texture_time=0.0f;
     int texture_effect=6;
@@ -667,13 +669,15 @@ void showControls() {
             ImGui::SameLine();
             if (ImGui::Button("В начало")) {
                 settings.orbit_time=0.0;
+                settings.jump_time=0.0;
                 settings.playing=false;
             }
             ImGui::SliderFloat("Скорость круга",&settings.orbit_speed,0.1f,2.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::SliderFloat("Радиус круга",&settings.orbit_radius,3.2f,5.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::Checkbox("Подпрыгивать",&settings.jumping);
-            ImGui::SliderFloat("Высота прыжка",&settings.jump_height,0.0f,0.7f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            ImGui::TextWrapped("Четыре фигуры вокруг ёлки. Прыжки по очереди.");
+            ImGui::SliderFloat("Высота прыжка",&settings.jump_height,0.0f,2.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Частота прыжков",&settings.jump_frequency,0.5f,3.0f,"%.1f/с",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextWrapped("Четыре фигуры вокруг ёлки. Несколько прыгают одновременно.");
         }
         if (ImGui::CollapsingHeader("Textures")) {
             for (size_t i=0; i<character_count; ++i) {
@@ -793,10 +797,11 @@ void updateUniforms() {
         if (model.orbit) {
             const float t=static_cast<float>(settings.orbit_time);
             const float angle=t+model.phase;
-            // One short hop per cycle, with a different delay for each figure.
-            const float jump_time=std::fmod(t-static_cast<float>(i)*0.9f+5.0f,5.0f);
-            const float jump=settings.jumping && jump_time<0.65f
-                ? settings.jump_height*std::sin(lab::pi*jump_time/0.65f) : 0.0f;
+            // Stagger the starts; 80% of each cycle is spent in the air, so hops overlap.
+            const double jump_time=std::max(0.0,settings.jump_time-static_cast<double>(i)*0.18);
+            const float jump_phase=static_cast<float>(std::fmod(jump_time,1.0));
+            const float jump=settings.jumping && jump_phase<0.8f
+                ? settings.jump_height*std::sin(lab::pi*jump_phase/0.8f) : 0.0f;
             const lab::Vec3 position{settings.orbit_radius*std::sin(angle),jump,
                                      -settings.orbit_radius*std::cos(angle)};
             model_data.model=lab::translation(position)*lab::rotationY(-t)*model_data.model;
@@ -995,7 +1000,10 @@ void update(double time) {
     previous_time=time;
     showControls();
     if (settings.animate_texture) settings.texture_time+=static_cast<float>(delta)*settings.texture_speed;
-    if (settings.playing) settings.orbit_time+=delta*settings.orbit_speed;
+    if (settings.playing) {
+        settings.orbit_time+=delta*settings.orbit_speed;
+        settings.jump_time+=delta*settings.jump_frequency;
+    }
     updateUniforms();
 }
 
