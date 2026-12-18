@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <vector>
 
 namespace lab {
 
@@ -17,8 +18,8 @@ struct Vertex {
 static_assert(sizeof(Vertex)==32 && std::is_standard_layout_v<Vertex>);
 
 struct Mesh {
-    std::array<Vertex,24> vertices{};
-    std::array<uint16_t,36> indices{};
+    std::vector<Vertex> vertices;
+    std::vector<uint16_t> indices;
 };
 
 inline Mesh makeParallelepiped(Vec3 dimensions) {
@@ -48,6 +49,8 @@ inline Mesh makeParallelepiped(Vec3 dimensions) {
         {{0,1},{0,0},{1,0},{1,1}}
     };
     Mesh result{};
+    result.vertices.resize(24);
+    result.indices.resize(36);
     for (size_t face=0; face<6; ++face) {
         const Vec3 a=corners[faces[face][0]];
         const Vec3 b=corners[faces[face][1]];
@@ -73,36 +76,52 @@ inline Mesh makeParallelepiped(Vec3 dimensions) {
     return result;
 }
 
+// A closed square pyramid. Each triangle has its own vertices and flat normal.
+inline Mesh makePyramid() {
+    constexpr Vec3 points[]={
+        {-0.5f,-0.5f,-0.5f},{0.5f,-0.5f,-0.5f},
+        {0.5f,-0.5f,0.5f},{-0.5f,-0.5f,0.5f},{0,0.5f,0}
+    };
+    constexpr int triangles[6][3]={
+        {0,4,1},{1,4,2},{2,4,3},{3,4,0},{0,1,2},{0,2,3}
+    };
+    constexpr float uv[3][2]={{0,1},{0.5f,0},{1,1}};
+    Mesh result;
+    for (const auto& triangle:triangles) {
+        const Vec3 normal=normalize(cross(points[triangle[1]]-points[triangle[0]],
+                                          points[triangle[2]]-points[triangle[0]]));
+        for (int i=0; i<3; ++i) {
+            const Vec3 p=points[triangle[i]];
+            result.indices.push_back(static_cast<uint16_t>(result.vertices.size()));
+            result.vertices.push_back({{p.x,p.y,p.z},{uv[i][0],uv[i][1]},
+                                       {normal.x,normal.y,normal.z}});
+        }
+    }
+    return result;
+}
+
 struct ObjectState {
     float position[3]{};
-    float rotation[3]{-15.0f,20.0f,0.0f}; // degrees
+    float rotation[3]{}; // degrees
     float scale[3]{1.0f,1.0f,1.0f};
+    float color[3]{1.0f,1.0f,1.0f};
     float specular[3]{0.7f,0.7f,0.7f};
     float shininess=32.0f;
-    float path_radius=0.75f;
-    float path_height=0.30f;
 };
 
-inline Mat4 modelMatrix(const ObjectState& object, double animation_time) {
-    Vec3 position{object.position[0],object.position[1],object.position[2]};
-    Vec3 angles{object.rotation[0],object.rotation[1],object.rotation[2]};
-    const float t=static_cast<float>(animation_time);
-    position=position+Vec3{
-        object.path_radius*std::sin(t),
-        object.path_height*std::sin(2.0f*t),
-        object.path_radius*(std::cos(t)-1.0f)
-    };
-    angles.y+=30.0f*t;
+inline Mat4 modelMatrix(const ObjectState& object) {
+    const Vec3 position{object.position[0],object.position[1],object.position[2]};
+    const Vec3 angles{object.rotation[0],object.rotation[1],object.rotation[2]};
     return translation(position)*rotationZ(radians(angles.z))*
            rotationY(radians(angles.y))*rotationX(radians(angles.x))*
            scaling({object.scale[0],object.scale[1],object.scale[2]});
 }
 
 struct Camera {
-    float position[3]{0,0,-7};
-    float rotation[3]{}; // degrees; looks along local +Z
-    float fov=45.0f;
-    float ortho_height=5.0f;
+    float position[3]{0,4.2f,-11};
+    float rotation[3]{13.0f,0,0}; // degrees; looks along local +Z
+    float fov=50.0f;
+    float ortho_height=8.0f;
 };
 
 inline Mat4 viewMatrix(const Camera& camera) {
@@ -150,6 +169,7 @@ struct alignas(16) ModelUniforms {
     Mat4 model;
     float specular[4];
     float parameters[4]; // shininess, padding
+    float base_color[4];
 };
 struct alignas(16) PointLightGPU {
     float position[4];
@@ -163,7 +183,7 @@ struct alignas(16) SpotLightGPU {
 };
 static_assert(sizeof(SceneUniforms)==224 && offsetof(SceneUniforms,light_counts)==192);
 static_assert(sizeof(ShadowUniforms)==64 && offsetof(SceneUniforms,shadow_parameters)==208);
-static_assert(sizeof(ModelUniforms)==96 && offsetof(ModelUniforms,parameters)==80);
+static_assert(sizeof(ModelUniforms)==112 && offsetof(ModelUniforms,base_color)==96);
 static_assert(sizeof(PointLightGPU)==32 && sizeof(SpotLightGPU)==64);
 
 } // namespace lab

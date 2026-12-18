@@ -28,9 +28,18 @@ struct TextureChoice {
 constexpr TextureChoice choices[]={
     {"Кот","textures/cat.png"},
     {"Пёс","textures/dog.png"},
-    {"Пол","textures/floor.png"},
+    {"Снег","textures/floor.png"},
+    {"Красный подарок","textures/gift_red.png"},
+    {"Синий подарок","textures/gift_blue.png"},
+    {"Белая","textures/white.png"},
 };
-constexpr const char* model_names[]={"Left box","Right box","Floor"};
+
+enum MeshKind { Box, Pyramid };
+
+struct Geometry {
+    Buffer vertices, indices;
+    uint32_t index_count=0;
+};
 
 struct PushConstants {
     uint32_t effect;
@@ -39,18 +48,23 @@ struct PushConstants {
 static_assert(sizeof(PushConstants)==8 && offsetof(PushConstants,time)==4);
 
 struct Model {
+    const char* name="Объект";
     lab::ObjectState object;
     int texture=0;
-    bool playing=false;
-    double animation_time=0.0;
-    float animation_speed=1.0f;
+    MeshKind mesh=Box;
+    bool orbit=false;
+    float phase=0.0f;
 };
 
 struct Settings {
-    std::array<Model,3> models{};
+    std::vector<Model> models;
     lab::Camera camera;
     int selected_model=0;
-    bool animate_texture=true;
+    bool playing=false;
+    double orbit_time=0.0;
+    float orbit_speed=0.6f;
+    float orbit_radius=3.3f;
+    bool animate_texture=false;
     float texture_time=0.0f;
     int texture_effect=6;
     float texture_speed=1.0f;
@@ -61,14 +75,14 @@ struct Settings {
     float ambient_intensity=0.27f;
     int projection=0; // 0: perspective; 1: orthographic.
     bool shadows=true;
-    float shadow_area=14.0f;
+    float shadow_area=26.0f;
     float depth_bias=1.25f;
     float slope_bias=1.0f;
 };
 
 Settings settings;
 double previous_time=-1.0;
-Buffer vertex_buffer, index_buffer;
+Geometry geometries[2];
 Buffer scene_buffer, model_buffer, point_buffer, spot_buffer;
 Texture textures[std::size(choices)]{};
 VkSampler sampler=VK_NULL_HANDLE;
@@ -116,15 +130,29 @@ VkShaderModule loadShader(const char* path) {
 
 void createAssets() {
     Upload upload;
-    const lab::Mesh mesh=lab::makeParallelepiped({2.0f,1.0f,1.5f});
-    upload.copyGeometry(vertex_buffer,mesh.vertices.data(),sizeof(mesh.vertices),
-                        VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
-    upload.copyGeometry(index_buffer,mesh.indices.data(),sizeof(mesh.indices),
-                        VK_BUFFER_USAGE_INDEX_BUFFER_BIT,VK_ACCESS_INDEX_READ_BIT);
+    const lab::Mesh meshes[]={lab::makeParallelepiped({1,1,1}),lab::makePyramid()};
+    for (size_t i=0; i<std::size(meshes); ++i) {
+        const auto& mesh=meshes[i];
+        auto& geometry=geometries[i];
+        geometry.index_count=static_cast<uint32_t>(mesh.indices.size());
+        upload.copyGeometry(geometry.vertices,mesh.vertices.data(),mesh.vertices.size()*sizeof(lab::Vertex),
+                            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT);
+        upload.copyGeometry(geometry.indices,mesh.indices.data(),mesh.indices.size()*sizeof(uint16_t),
+                            VK_BUFFER_USAGE_INDEX_BUFFER_BIT,VK_ACCESS_INDEX_READ_BIT);
+    }
     for (size_t i=0; i<std::size(choices); ++i)
         upload.loadTexture(textures[i],choices[i].filename);
     upload.submit();
     sampler=createSampler();
+}
+
+// Both passes draw exactly the same geometry and use the same model matrices.
+void drawGeometry(VkCommandBuffer cmd, MeshKind kind) {
+    const auto& geometry=geometries[kind];
+    const VkDeviceSize offset=0;
+    vkCmdBindVertexBuffers(cmd,0,1,&geometry.vertices.handle,&offset);
+    vkCmdBindIndexBuffer(cmd,geometry.indices.handle,0,VK_INDEX_TYPE_UINT16);
+    vkCmdDrawIndexed(cmd,geometry.index_count,1,0,0,0);
 }
 
 void bindBuffer(VkDescriptorSet set, uint32_t binding, VkDescriptorType type,
@@ -528,15 +556,12 @@ void renderShadowMap(VkCommandBuffer cmd) {
     vkCmdSetScissor(cmd,0,1,&scissor);
     vkCmdSetDepthBias(cmd,settings.depth_bias,0.0f,settings.slope_bias);
     vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,shadow_pipeline);
-    const VkDeviceSize offset=0;
-    vkCmdBindVertexBuffers(cmd,0,1,&vertex_buffer.handle,&offset);
-    vkCmdBindIndexBuffer(cmd,index_buffer.handle,0,VK_INDEX_TYPE_UINT16);
     vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_layout,0,1,&shadow_set,0,nullptr);
     for (uint32_t i=0; i<settings.models.size(); ++i) {
         const auto dynamic_offset=static_cast<uint32_t>(i*model_stride);
         const auto set=material_sets[settings.models[i].texture];
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline_layout,1,1,&set,1,&dynamic_offset);
-        vkCmdDrawIndexed(cmd,36,1,0,0,0);
+        drawGeometry(cmd,settings.models[i].mesh);
     }
     vkCmdEndRendering(cmd);
 
@@ -622,12 +647,23 @@ void showControls() {
                                  ImGuiWindowFlags_NoCollapse;
     if (ImGui::Begin("Computer Graphics | Lab 4",nullptr,flags)) {
         ImGui::TextUnformatted("Shadow mapping: directional light");
-        ImGui::TextWrapped("Each box can use its own texture.");
-        if (ImGui::CollapsingHeader("Textures",ImGuiTreeNodeFlags_DefaultOpen)) {
-            for (size_t i=0; i<settings.models.size(); ++i) {
+        if (ImGui::CollapsingHeader("Новогодняя сцена",ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (ImGui::Button(settings.playing ? "Пауза" : "Кружиться"))
+                settings.playing=!settings.playing;
+            ImGui::SameLine();
+            if (ImGui::Button("В начало")) {
+                settings.orbit_time=0.0;
+                settings.playing=false;
+            }
+            ImGui::SliderFloat("Скорость круга",&settings.orbit_speed,0.1f,2.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Радиус круга",&settings.orbit_radius,2.8f,4.5f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::TextWrapped("Кот и пёс движутся вместе вокруг ёлки.");
+        }
+        if (ImGui::CollapsingHeader("Textures")) {
+            for (size_t i=0; i<2; ++i) {
                 ImGui::PushID(static_cast<int>(i));
                 auto& model=settings.models[i];
-                if (ImGui::BeginCombo(model_names[i],choices[model.texture].name)) {
+                if (ImGui::BeginCombo(model.name,choices[model.texture].name)) {
                     for (int j=0; j<static_cast<int>(std::size(choices)); ++j)
                         if (ImGui::Selectable(choices[j].name,model.texture==j))
                             model.texture=j;
@@ -635,8 +671,8 @@ void showControls() {
                 }
                 ImGui::PopID();
             }
-            ImGui::Checkbox("Анимация справа",&settings.animate_texture);
-            ImGui::Combo("Эффект справа",&settings.texture_effect,
+            ImGui::Checkbox("Эффект на псе",&settings.animate_texture);
+            ImGui::Combo("Эффект текстуры",&settings.texture_effect,
                          "Обычная\0Тряска\0Шакал\0Вихрь\0Калейдоскоп\0Дискотека\0Хаос\0");
             ImGui::SliderFloat("Скорость",&settings.texture_speed,0.1f,3.0f,
                                "%.1fx",ImGuiSliderFlags_AlwaysClamp);
@@ -660,17 +696,22 @@ void showControls() {
             ImGui::PopID();
         }
         if (ImGui::CollapsingHeader("Object and material")) {
-            ImGui::Combo("Box",&settings.selected_model,"Left box\0Right box\0Floor\0");
+            if (ImGui::BeginCombo("Объект",settings.models[settings.selected_model].name)) {
+                for (int i=0; i<static_cast<int>(settings.models.size()); ++i) {
+                    ImGui::PushID(i);
+                    if (ImGui::Selectable(settings.models[i].name,settings.selected_model==i))
+                        settings.selected_model=i;
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
             auto& model=settings.models[settings.selected_model];
             auto& object=model.object;
             ImGui::PushID("object");
-            ImGui::DragFloat3("Position",object.position,0.02f,-6.0f,6.0f,"%.2f");
+            ImGui::DragFloat3("Position",object.position,0.02f,-30.0f,30.0f,"%.2f");
             ImGui::DragFloat3("Rotation",object.rotation,0.5f,-180.0f,180.0f,"%.1f");
-            ImGui::DragFloat3("Scale",object.scale,0.01f,0.1f,3.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
-            if (ImGui::Button(model.playing ? "Pause" : "Play")) model.playing=!model.playing;
-            ImGui::SliderFloat("Speed",&model.animation_speed,0.0f,3.0f,"%.2fx");
-            ImGui::SliderFloat("Path radius",&object.path_radius,0.0f,2.5f);
-            ImGui::SliderFloat("Path height",&object.path_height,0.0f,1.5f);
+            ImGui::DragFloat3("Scale",object.scale,0.01f,0.05f,30.0f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit3("Цвет",object.color);
             ImGui::ColorEdit3("Specular color",object.specular);
             ImGui::SliderFloat("Shininess",&object.shininess,1.0f,256.0f,"%.1f",ImGuiSliderFlags_AlwaysClamp);
             ImGui::PopID();
@@ -732,9 +773,18 @@ void updateUniforms() {
         const auto& model=settings.models[i];
         const auto& object=model.object;
         lab::ModelUniforms model_data{};
-        model_data.model=lab::modelMatrix(object,model.animation_time);
+        model_data.model=lab::modelMatrix(object);
+        if (model.orbit) {
+            const float t=static_cast<float>(settings.orbit_time);
+            const float angle=t+model.phase;
+            const lab::Vec3 position{settings.orbit_radius*std::sin(angle),0,
+                                     -settings.orbit_radius*std::cos(angle)};
+            model_data.model=lab::translation(position)*lab::rotationY(-t)*model_data.model;
+        }
         copy3(object.specular,model_data.specular);
         model_data.parameters[0]=object.shininess;
+        copy3(object.color,model_data.base_color);
+        model_data.base_color[3]=1.0f;
         writeBuffer(model_buffer,&model_data,sizeof(model_data),i*model_stride);
     }
 
@@ -779,22 +829,75 @@ void loadInterfaceFont() {
 }
 } // namespace
 
+namespace {
+// Positions and sizes of simple boxes and pyramids; no external model files.
+void addModel(const char* name, MeshKind mesh, int texture, lab::Vec3 position,
+              lab::Vec3 scale, lab::Vec3 color={1,1,1}) {
+    Model model;
+    model.name=name;
+    model.mesh=mesh;
+    model.texture=texture;
+    model.object.position[0]=position.x;
+    model.object.position[1]=position.y;
+    model.object.position[2]=position.z;
+    model.object.scale[0]=scale.x;
+    model.object.scale[1]=scale.y;
+    model.object.scale[2]=scale.z;
+    model.object.color[0]=color.x;
+    model.object.color[1]=color.y;
+    model.object.color[2]=color.z;
+    std::fill_n(model.object.specular,3,0.12f);
+    settings.models.push_back(model);
+}
+
+void createScene() {
+    addModel("Кот",Box,0,{0,0.65f,0},{1.3f,1.3f,1.0f});
+    addModel("Пёс",Box,1,{0,0.6f,0},{1.3f,1.2f,1.0f});
+    for (int i=0; i<2; ++i) {
+        settings.models[i].orbit=true;
+        settings.models[i].phase=i==0 ? 0.39f : 0.91f;
+        settings.models[i].object.rotation[1]=i==0 ? 12.0f : -12.0f;
+    }
+    addModel("Снежный пол",Box,2,{0,-0.05f,0},{30,0.1f,30});
+
+    addModel("Ствол",Box,5,{0,0.5f,0},{0.45f,1,0.45f},{0.40f,0.19f,0.07f});
+    addModel("Ёлка: низ",Pyramid,5,{0,1.85f,0},{3.4f,2.4f,3.4f},{0.08f,0.42f,0.19f});
+    addModel("Ёлка: середина",Pyramid,5,{0,2.85f,0},{2.65f,2,2.65f},{0.10f,0.52f,0.24f});
+    addModel("Ёлка: верх",Pyramid,5,{0,3.85f,0},{1.9f,1.8f,1.9f},{0.14f,0.61f,0.29f});
+    addModel("Макушка",Box,5,{0,4.84f,0},{0.3f,0.3f,0.3f},{1.0f,0.75f,0.12f});
+    settings.models.back().object.rotation[2]=45.0f;
+
+    addModel("Красный подарок",Box,3,{-0.9f,0.25f,-1.45f},{0.85f,0.5f,0.75f});
+    addModel("Синий подарок",Box,4,{0.4f,0.3f,-1.45f},{0.75f,0.6f,0.7f});
+    addModel("Маленький подарок",Box,3,{-0.2f,0.2f,-0.75f},{0.65f,0.4f,0.6f});
+
+    // Small coloured boxes on the front and sides of the branches.
+    constexpr lab::Vec3 ornaments[]={
+        {-0.75f,1.3f,-1.24f},{0.65f,1.7f,-0.98f},{0,2.1f,-0.82f},
+        {-0.5f,2.6f,-0.85f},{0.5f,3.0f,-0.59f},{-0.25f,3.6f,-0.63f},
+        {1.24f,1.3f,0},{-0.95f,1.8f,0}
+    };
+    for (size_t i=0; i<std::size(ornaments); ++i) {
+        const lab::Vec3 color=i%2==0 ? lab::Vec3{0.95f,0.10f,0.08f}
+                                                   : lab::Vec3{1.0f,0.77f,0.12f};
+        addModel("Игрушка",Box,5,ornaments[i],{0.18f,0.18f,0.18f},color);
+    }
+
+    constexpr lab::Vec3 trees[]={{-5,0,5},{5,0,6},{-3.5f,0,9}};
+    for (const auto& p:trees) {
+        addModel("Дальний ствол",Box,5,p+lab::Vec3{0,0.4f,0},
+                 {0.25f,0.8f,0.25f},{0.35f,0.20f,0.10f});
+        addModel("Дальняя ёлка",Pyramid,5,p+lab::Vec3{0,1.5f,0},
+                 {2.4f,2.2f,2.4f},{0.16f,0.36f,0.31f});
+        addModel("Снежная верхушка",Pyramid,5,p+lab::Vec3{0,2.5f,0},
+                 {1.6f,1.8f,1.6f},{0.85f,0.94f,1.0f});
+    }
+}
+} // namespace
+
 bool initialize() {
     settings=Settings{};
-    settings.models[0].object.position[0]=-1.30f;
-    settings.models[1].object.position[0]=1.30f;
-    settings.models[0].object.rotation[1]=14.0f;
-    settings.models[1].object.rotation[1]=-19.0f;
-    settings.models[1].texture=1;
-    auto& floor=settings.models[2];
-    floor.texture=2;
-    floor.object.position[1]=-1.05f;
-    floor.object.position[2]=1.0f;
-    floor.object.rotation[0]=floor.object.rotation[1]=floor.object.rotation[2]=0.0f;
-    floor.object.scale[0]=5.0f;
-    floor.object.scale[1]=0.06f;
-    floor.object.scale[2]=5.0f;
-    floor.object.specular[0]=floor.object.specular[1]=floor.object.specular[2]=0.08f;
+    createScene();
     shadow_initialized=false;
     previous_time=-1.0;
     try {
@@ -850,8 +953,10 @@ void shutdown() {
     destroyBuffer(point_buffer);
     destroyBuffer(model_buffer);
     destroyBuffer(scene_buffer);
-    destroyBuffer(index_buffer);
-    destroyBuffer(vertex_buffer);
+    for (auto& geometry:geometries) {
+        destroyBuffer(geometry.indices);
+        destroyBuffer(geometry.vertices);
+    }
 }
 
 void update(double time) {
@@ -859,8 +964,7 @@ void update(double time) {
     previous_time=time;
     showControls();
     if (settings.animate_texture) settings.texture_time+=static_cast<float>(delta)*settings.texture_speed;
-    for (auto& model:settings.models)
-        if (model.playing) model.animation_time+=delta*model.animation_speed;
+    if (settings.playing) settings.orbit_time+=delta*settings.orbit_speed;
     updateUniforms();
 }
 
@@ -874,7 +978,7 @@ void render(const graphics::internal::FrameData& fd) {
     renderShadowMap(fd.command_buffer);
 
     VkClearValue clears[2]{};
-    clears[0].color={{0.055f,0.067f,0.090f,1.0f}};
+    clears[0].color={{0.30f,0.49f,0.68f,1.0f}};
     clears[1].depthStencil={1.0f,0};
     VkRenderPassBeginInfo pass{};
     pass.sType=VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
@@ -894,9 +998,6 @@ void render(const graphics::internal::FrameData& fd) {
     vkCmdSetViewport(fd.command_buffer,0,1,&viewport);
     vkCmdSetScissor(fd.command_buffer,0,1,&scene);
     vkCmdBindPipeline(fd.command_buffer,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-    const VkDeviceSize offset=0;
-    vkCmdBindVertexBuffers(fd.command_buffer,0,1,&vertex_buffer.handle,&offset);
-    vkCmdBindIndexBuffer(fd.command_buffer,index_buffer.handle,0,VK_INDEX_TYPE_UINT16);
 
     vkCmdBindDescriptorSets(fd.command_buffer,VK_PIPELINE_BIND_POINT_GRAPHICS,
                             pipeline_layout,0,1,&scene_set,0,nullptr);
@@ -911,7 +1012,7 @@ void render(const graphics::internal::FrameData& fd) {
         };
         vkCmdPushConstants(fd.command_buffer,pipeline_layout,VK_SHADER_STAGE_FRAGMENT_BIT,
                            0,sizeof(push),&push);
-        vkCmdDrawIndexed(fd.command_buffer,36,1,0,0,0);
+        drawGeometry(fd.command_buffer,settings.models[i].mesh);
     }
 
     vkCmdEndRenderPass(fd.command_buffer);

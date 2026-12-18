@@ -21,6 +21,7 @@ layout(set=1,binding=0,std140) uniform ModelUniforms {
     mat4 matrix;
     vec4 specular;
     vec4 parameters;
+    vec4 baseColor;
 } model;
 
 layout(set=1,binding=1) uniform sampler2D albedoTexture;
@@ -157,7 +158,7 @@ float sunlightVisibility() {
 void main() {
     vec3 N=safeNormalize(worldNormal);
     vec3 V=safeNormalize(scene.cameraPosition.xyz-worldPosition);
-    vec3 albedo=sampleAlbedo();
+    vec3 albedo=sampleAlbedo()*model.baseColor.rgb;
 
     // Ambient is added once for the whole scene.
     vec3 color=albedo*scene.ambient.rgb*scene.ambient.w;

@@ -18,6 +18,7 @@ layout(set=1,binding=0,std140) uniform ModelUniforms {
     mat4 matrix;
     vec4 specular;
     vec4 parameters;
+    vec4 baseColor;
 } model;
 
 layout(location=0) out vec3 worldPosition;
